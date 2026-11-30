@@ -38,6 +38,7 @@ namespace OBSControlDeck
         public bool AlwaysOnTop { get; set; } = true;
         public Dictionary<string, string> SceneMap { get; set; } = new();
         public string? ReplayHotkeyName { get; set; }
+        public SceneButtonSlot? ReplayButtonSlot { get; set; }
         public Dictionary<string, List<string>> SelectedSources { get; set; } = new();
         public string Scene1ButtonText { get; set; } = "SCENE 1";
         public string Scene2ButtonText { get; set; } = "SCENE 2";

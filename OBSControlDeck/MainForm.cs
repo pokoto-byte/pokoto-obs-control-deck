@@ -25,20 +25,16 @@ namespace OBSControlDeck
         private static readonly Color AudioMutedColor = Color.FromArgb(166, 31, 43);
         private static readonly Color AudioEmptyColor = Color.FromArgb(48, 54, 65);
         private static readonly Color AudioEmptyTextColor = Color.LightGray;
-        private const string SaveReplayRequestPrefix = "SaveReplay-";
         private const string TriggerSceneHotkeyRequestPrefix = "TriggerSceneHotkey-";
         private static readonly Color SceneHotkeyOnlyColor = Color.FromArgb(35, 136, 232);
         private sealed record SceneHotkeyOp(int Slot, string? SceneName, string HotkeyName);
         private readonly Dictionary<string, SceneHotkeyOp> _sceneHotkeyOps = new();
-        private const string ReplayBufferStatusRequestPrefix = "GetReplayBufferStatus-";
         private const string HotkeyListRequestPrefix = "GetHotkeyList-";
         private readonly List<string> _obsHotkeys = new();
         private readonly ToolStripMenuItem _mnuAssignHotkey = new("Assign Hotkey...");
         private readonly ToolStripMenuItem _mnuRemoveHotkey = new("Remove Hotkey");
         private readonly ToolStripMenuItem _mnuFontIncrease = new("Font +");
         private readonly ToolStripMenuItem _mnuFontDecrease = new("Font -");
-        private static readonly Color SaveReplaySavedColor = Color.FromArgb(0, 143, 61);
-        private static readonly Color SaveReplayErrorColor = Color.FromArgb(166, 31, 43);
         private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
 
         private ClientWebSocket? _ws;
@@ -50,14 +46,6 @@ namespace OBSControlDeck
         private string _activeProfileName = string.Empty;
         private Profile? _activeProfile;
         private bool _loadingProfile;
-        private bool _isReplayBufferActive;
-        private bool _replayBusy;
-        private const string TriggerReplayHotkeyRequestPrefix = "TriggerReplayHotkey-";
-        private string? _replayOpHotkey;
-        private bool _replayOpSaveConfirmed;
-        private string? _replayOpHotkeyRequestId;
-        private CancellationTokenSource? _replayFeedbackCts;
-
         private const string GitHubUrl = "https://github.com/pokoto-byte/pokoto-obs-control-deck";
         private const string ObsForumUrl = "https://obsproject.com/forum/resources/pokoto-obs-control-deck.2827/";
 
@@ -155,7 +143,6 @@ namespace OBSControlDeck
             btnSaveReplay.UseVisualStyleBackColor = false;
             btnSaveReplay.BackColor = SaveReplayColor;
             btnSaveReplay.ForeColor = Color.White;
-            UpdateReplayButtonNormalState();
             btnWireless.Click += async (_, _) => await ToggleAudioMuteAsync(cmbWireless);
             foreach (var combo in AudioCombos()) combo.SelectionChangeCommitted += AudioCombo_SelectionChangeCommitted;
             btnPrePartita.Click += async (_, _) => await SwitchSceneAsync(1);
@@ -607,17 +594,6 @@ namespace OBSControlDeck
                 };
                 await ws.SendAsync(Encoding.UTF8.GetBytes(programSceneRequest.ToJsonString()), WebSocketMessageType.Text, true, ct);
 
-                var replayStatusRequest = new JsonObject
-                {
-                    ["op"] = 6,
-                    ["d"] = new JsonObject
-                    {
-                        ["requestType"] = "GetReplayBufferStatus",
-                        ["requestId"] = ReplayBufferStatusRequestPrefix + "1"
-                    }
-                };
-                await ws.SendAsync(Encoding.UTF8.GetBytes(replayStatusRequest.ToJsonString()), WebSocketMessageType.Text, true, ct);
-
                 await RequestInputListAsync(ws, ct);
 
                 var hotkeyListRequest = new JsonObject
@@ -688,42 +664,6 @@ namespace OBSControlDeck
                                 }
                             }
                         }
-                        else if (msg != null && GetOp(msg) == 7 && msg["d"]?["requestId"]?.GetValue<string>() is string rbStatusRid && rbStatusRid.StartsWith(ReplayBufferStatusRequestPrefix))
-                        {
-                            _isReplayBufferActive = msg["d"]?["responseData"]?["outputActive"]?.GetValue<bool>() ?? false;
-                            UpdateReplayButtonNormalState();
-                        }
-                        else if (msg != null && GetOp(msg) == 5 && msg["d"]?["eventType"]?.GetValue<string>() == "ReplayBufferStateChanged")
-                        {
-                            _isReplayBufferActive = msg["d"]?["eventData"]?["outputActive"]?.GetValue<bool>() ?? false;
-                            UpdateReplayButtonNormalState();
-                        }
-                        else if (msg != null && GetOp(msg) == 5 && msg["d"]?["eventType"]?.GetValue<string>() == "ReplayBufferSaved")
-                        {
-                            if (_replayBusy && !_replayOpSaveConfirmed)
-                            {
-                                _replayOpSaveConfirmed = true;
-                                var hotkeyName = _replayOpHotkey;
-                                if (!string.IsNullOrEmpty(hotkeyName) && hotkeyName != "NONE" && _obsHotkeys.Contains(hotkeyName))
-                                {
-                                    _replayOpHotkeyRequestId = TriggerReplayHotkeyRequestPrefix + Guid.NewGuid().ToString("N");
-                                    _ = TriggerReplayHotkeyAsync(ws, hotkeyName, _replayOpHotkeyRequestId);
-                                }
-                                else
-                                {
-                                    _ = ShowReplayFeedbackAsync("SAVED", SaveReplaySavedColor);
-                                }
-                            }
-                        }
-                        else if (msg != null && GetOp(msg) == 7 && msg["d"]?["requestId"]?.GetValue<string>() is string thkRid && thkRid.StartsWith(TriggerReplayHotkeyRequestPrefix))
-                        {
-                            if (_replayBusy && thkRid == _replayOpHotkeyRequestId)
-                            {
-                                _replayOpHotkeyRequestId = null;
-                                var ok = msg["d"]?["requestStatus"]?["result"]?.GetValue<bool>() == true;
-                                _ = ok ? ShowReplayFeedbackAsync("SAVED", SaveReplaySavedColor) : ShowReplayFeedbackAsync("HOTKEY ERROR", SaveReplayErrorColor);
-                            }
-                        }
                         else if (msg != null && GetOp(msg) == 5 && msg["d"]?["eventType"]?.GetValue<string>() == "CurrentProgramSceneChanged")
                         {
                             SetCurrentProgramScene(msg["d"]?["eventData"]?["sceneName"]?.GetValue<string>());
@@ -744,14 +684,6 @@ namespace OBSControlDeck
                         else if (msg != null && GetOp(msg) == 7 && msg["d"]?["requestId"]?.GetValue<string>() is string fid && fid.StartsWith(FunctionRequestPrefix))
                         {
                             HandleFunctionResponse(fid, msg["d"]!);
-                        }
-                        else if (msg != null && GetOp(msg) == 7 && msg["d"]?["requestId"]?.GetValue<string>() is string svid && svid.StartsWith(SaveReplayRequestPrefix))
-                        {
-                            if (msg["d"]?["requestStatus"]?["result"]?.GetValue<bool>() != true && _replayBusy)
-                            {
-                                _replayOpSaveConfirmed = true;
-                                _ = ShowReplayFeedbackAsync("ERROR", SaveReplayErrorColor);
-                            }
                         }
                         else if (msg != null && GetOp(msg) == 7 && msg["d"]?["requestId"]?.GetValue<string>() is string shkRid && shkRid.StartsWith(TriggerSceneHotkeyRequestPrefix))
                         {
@@ -1585,104 +1517,7 @@ namespace OBSControlDeck
             }
         }
 
-        private async void BtnSaveReplay_Click(object? sender, EventArgs e)
-        {
-            var ws = _ws;
-            if (ws == null || ws.State != WebSocketState.Open || !_isReplayBufferActive || _replayBusy) return;
-
-            _replayBusy = true;
-            _replayOpSaveConfirmed = false;
-            _replayOpHotkeyRequestId = null;
-            _replayOpHotkey = _activeProfile?.ReplayHotkeyName;
-            btnSaveReplay.Enabled = false;
-            btnSaveReplay.Text = "SAVING...";
-
-            var request = new JsonObject
-            {
-                ["op"] = 6,
-                ["d"] = new JsonObject
-                {
-                    ["requestType"] = "SaveReplayBuffer",
-                    ["requestId"] = SaveReplayRequestPrefix + Guid.NewGuid().ToString("N")
-                }
-            };
-
-            try
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                await ws.SendAsync(Encoding.UTF8.GetBytes(request.ToJsonString()), WebSocketMessageType.Text, true, timeout.Token);
-            }
-            catch
-            {
-                _replayOpSaveConfirmed = true;
-                _ = ShowReplayFeedbackAsync("ERROR", SaveReplayErrorColor);
-            }
-        }
-
-        private async Task TriggerReplayHotkeyAsync(ClientWebSocket ws, string hotkeyName, string requestId)
-        {
-            var request = new JsonObject
-            {
-                ["op"] = 6,
-                ["d"] = new JsonObject
-                {
-                    ["requestType"] = "TriggerHotkeyByName",
-                    ["requestId"] = requestId,
-                    ["requestData"] = new JsonObject { ["hotkeyName"] = hotkeyName }
-                }
-            };
-
-            try
-            {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                await ws.SendAsync(Encoding.UTF8.GetBytes(request.ToJsonString()), WebSocketMessageType.Text, true, timeout.Token);
-            }
-            catch
-            {
-                if (_replayBusy && _replayOpHotkeyRequestId == requestId)
-                {
-                    _replayOpHotkeyRequestId = null;
-                    _ = ShowReplayFeedbackAsync("HOTKEY ERROR", SaveReplayErrorColor);
-                }
-            }
-        }
-
-        private void UpdateReplayButtonNormalState()
-        {
-            if (IsDisposed || _replayBusy) return;
-
-            var enabled = _ws?.State == WebSocketState.Open && _isReplayBufferActive;
-            btnSaveReplay.Text = "SAVE REPLAY";
-            btnSaveReplay.BackColor = enabled ? SaveReplayColor : SceneInactiveColor;
-            btnSaveReplay.ForeColor = enabled ? Color.White : Color.LightGray;
-            btnSaveReplay.Enabled = enabled;
-        }
-
-        private async Task ShowReplayFeedbackAsync(string text, Color color)
-        {
-            _replayFeedbackCts?.Cancel();
-            var cts = _replayFeedbackCts = new CancellationTokenSource();
-            btnSaveReplay.Text = text;
-            btnSaveReplay.BackColor = color;
-            btnSaveReplay.ForeColor = Color.White;
-            btnSaveReplay.Enabled = false;
-
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(2), cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-
-            if (IsDisposed) return;
-            _replayBusy = false;
-            _replayOpHotkey = null;
-            _replayOpSaveConfirmed = false;
-            _replayOpHotkeyRequestId = null;
-            UpdateReplayButtonNormalState();
-        }
+        private async void BtnSaveReplay_Click(object? sender, EventArgs e) => await SwitchSceneAsync(ReplayHotkeySlot);
 
         private void ApplyAdaptiveButtonText(Button button, string text)
         {
@@ -1945,13 +1780,23 @@ namespace OBSControlDeck
         }
 
         private const int SceneSlotCount = 9;
+        private const int ReplayHotkeySlot = 10;
 
         private (Button Button, int Slot)[] SceneSlots() =>
             [(btnPrePartita, 1), (btnDiretta, 2), (btnFormazCasa, 3), (btnFormazOspiti, 4), (btnIntervallo, 5), (btnFinePartita, 6), (btnReplayMain, 7), (btnReplaySX, 8), (btnReplayDX, 9)];
 
         private SceneButtonSlot? GetSceneSlotData(int slot)
         {
-            var slots = _activeProfile?.SceneButtonSlots;
+            var profile = _activeProfile;
+            if (profile == null) return null;
+
+            if (slot == ReplayHotkeySlot)
+            {
+                profile.ReplayButtonSlot ??= BuildLegacyReplaySlot(profile);
+                return profile.ReplayButtonSlot;
+            }
+
+            var slots = profile.SceneButtonSlots;
             if (slots == null || slot < 1 || slot > slots.Count) return null;
             return slots[slot - 1];
         }
@@ -1978,11 +1823,6 @@ namespace OBSControlDeck
                 return GetSceneSlotData(sceneSlot.Value.Slot)?.FontSize;
             }
 
-            if (button == btnSaveReplay)
-            {
-                return _activeProfile.ReplayButtonFontSize;
-            }
-
             if (button.Tag is FunctionSlot fs)
             {
                 var key = $"{fs.SceneName}|{fs.SourceName}";
@@ -1995,12 +1835,37 @@ namespace OBSControlDeck
         private void StoreSlotData(int slot, Action<SceneButtonSlot> update)
         {
             var p = _activeProfile;
-            if (p?.SceneButtonSlots == null || slot < 1 || slot > p.SceneButtonSlots.Count) return;
+            if (p == null) return;
+
+            if (slot == ReplayHotkeySlot)
+            {
+                var replayData = p.ReplayButtonSlot ?? BuildLegacyReplaySlot(p) ?? new SceneButtonSlot();
+                update(replayData);
+                replayData.SceneName = null;
+                if (string.IsNullOrEmpty(replayData.HotkeyName)) replayData.HotkeyName = null;
+                if (string.IsNullOrEmpty(replayData.SceneName) && string.IsNullOrEmpty(replayData.HotkeyName)) replayData = null!;
+                p.ReplayButtonSlot = replayData;
+                p.ReplayHotkeyName = replayData?.HotkeyName;
+                p.ReplayButtonFontSize = replayData?.FontSize;
+                return;
+            }
+
+            if (p.SceneButtonSlots == null || slot < 1 || slot > p.SceneButtonSlots.Count) return;
             var data = p.SceneButtonSlots[slot - 1] ?? new SceneButtonSlot();
             update(data);
             if (string.IsNullOrEmpty(data.SceneName) && string.IsNullOrEmpty(data.HotkeyName)) data = null!;
             p.SceneButtonSlots[slot - 1] = data;
             p.SceneSlotOrder = p.SceneButtonSlots.Select(s => s?.SceneName).ToList();
+        }
+
+        private static SceneButtonSlot? BuildLegacyReplaySlot(Profile profile)
+        {
+            if (string.IsNullOrEmpty(profile.ReplayHotkeyName) && !profile.ReplayButtonFontSize.HasValue) return null;
+            return new SceneButtonSlot
+            {
+                HotkeyName = profile.ReplayHotkeyName,
+                FontSize = profile.ReplayButtonFontSize
+            };
         }
 
         private bool SyncSceneSlotOrder()
@@ -2086,6 +1951,21 @@ namespace OBSControlDeck
                     button.ForeColor = Color.LightGray;
                 }
             }
+            RefreshReplayButton();
+        }
+
+        private void RefreshReplayButton()
+        {
+            var data = GetSceneSlotData(ReplayHotkeySlot);
+            var hotkey = GetSlotHotkey(ReplayHotkeySlot);
+            btnSaveReplay.UseVisualStyleBackColor = false;
+            btnSaveReplay.BackColor = SaveReplayColor;
+            btnSaveReplay.ForeColor = Color.White;
+            btnSaveReplay.Enabled = IsObsConnected() || chkUnlockFunctionLayout.Checked;
+            ApplyAdaptiveButtonText(btnSaveReplay,
+                hotkey == null
+                    ? string.Empty
+                    : string.IsNullOrWhiteSpace(data?.HotkeyOnlyDisplayName) ? hotkey : data!.HotkeyOnlyDisplayName!);
         }
 
         private static string GetSceneButtonText(Profile? profile, int slot)
@@ -2401,14 +2281,7 @@ namespace OBSControlDeck
             lblObsStatus.ForeColor = Color.Red;
             btnConnect.Text = "CONNECT";
             chkUnlockFunctionLayout.Checked = false;
-            _isReplayBufferActive = false;
-            _replayBusy = false;
-            _replayOpHotkey = null;
-            _replayOpSaveConfirmed = false;
-            _replayOpHotkeyRequestId = null;
-            _replayFeedbackCts?.Cancel();
             _sceneHotkeyOps.Clear();
-            UpdateReplayButtonNormalState();
             RefreshSceneButtons();
             RefreshFunctionButtons();
         }
@@ -2648,30 +2521,29 @@ namespace OBSControlDeck
             var scene = GetSceneSlot(_contextFunctionButton);
             var hasSlot = _contextFunctionButton?.Tag is FunctionSlot;
             var enabled = scene is { } s ? GetSceneSlotData(s.Slot) != null : hasSlot;
-            var isReplay = _contextFunctionButton == btnSaveReplay;
-            mnuRenameButton.Visible = !isReplay;
-            mnuResetButtonName.Visible = !isReplay;
-            _mnuAssignHotkey.Visible = isReplay || scene != null;
-            _mnuRemoveHotkey.Visible = isReplay || scene != null;
-            _mnuRemoveHotkey.Enabled = scene is { } rs ? GetSlotHotkey(rs.Slot) != null : !string.IsNullOrEmpty(_activeProfile?.ReplayHotkeyName);
+            mnuRenameButton.Visible = true;
+            mnuResetButtonName.Visible = true;
+            _mnuAssignHotkey.Visible = scene != null;
+            _mnuRemoveHotkey.Visible = scene != null;
+            _mnuRemoveHotkey.Enabled = scene is { } rs && GetSlotHotkey(rs.Slot) != null;
             mnuRenameButton.Enabled = enabled;
-                mnuResetButtonName.Enabled = enabled;
-                var isFunction = _contextFunctionButton?.Tag is FunctionSlot fs && !string.IsNullOrEmpty(fs.SceneName) && !string.IsNullOrEmpty(fs.SourceName);
-                _mnuAutoOff.Visible = isFunction;
-                _mnuAutoOff.Enabled = isFunction;
-                var canAdjustFont = isReplay || scene != null || isFunction;
-                _mnuFontIncrease.Visible = canAdjustFont;
-                _mnuFontIncrease.Enabled = canAdjustFont;
-                _mnuFontDecrease.Visible = canAdjustFont;
-                _mnuFontDecrease.Enabled = canAdjustFont;
-            }
+            mnuResetButtonName.Enabled = enabled;
+            var isFunction = _contextFunctionButton?.Tag is FunctionSlot fs && !string.IsNullOrEmpty(fs.SceneName) && !string.IsNullOrEmpty(fs.SourceName);
+            _mnuAutoOff.Visible = isFunction;
+            _mnuAutoOff.Enabled = isFunction;
+            var canAdjustFont = scene != null || isFunction;
+            _mnuFontIncrease.Visible = canAdjustFont;
+            _mnuFontIncrease.Enabled = canAdjustFont;
+            _mnuFontDecrease.Visible = canAdjustFont;
+            _mnuFontDecrease.Enabled = canAdjustFont;
+        }
 
         private void MnuAssignHotkey_Click(object? sender, EventArgs e)
         {
             if (_activeProfile == null) return;
+            if (GetSceneSlot(_contextFunctionButton) is not { } target) return;
             const string none = "NONE";
-            var sceneSlot = GetSceneSlot(_contextFunctionButton);
-            var saved = sceneSlot is { } ss ? GetSlotHotkey(ss.Slot) : _activeProfile.ReplayHotkeyName;
+            var saved = GetSlotHotkey(target.Slot);
             var items = new List<string> { none };
             foreach (var h in _obsHotkeys) if (!items.Contains(h)) items.Add(h);
             if (!string.IsNullOrEmpty(saved) && !items.Contains(saved)) items.Add(saved);
@@ -2700,34 +2572,23 @@ namespace OBSControlDeck
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             var selected = cmb.SelectedItem as string;
             var chosen = string.IsNullOrEmpty(selected) || selected == none ? null : selected;
-            if (sceneSlot is { } target)
-            {
-                StoreSlotData(target.Slot, d => d.HotkeyName = chosen);
-                SaveActiveProfile();
-                RefreshSceneButtons();
-                return;
-            }
-            _activeProfile.ReplayHotkeyName = chosen;
+            StoreSlotData(target.Slot, d => d.HotkeyName = chosen);
             SaveActiveProfile();
+            RefreshSceneButtons();
         }
 
         private void MnuRemoveHotkey_Click(object? sender, EventArgs e)
         {
             if (_activeProfile == null) return;
-            if (GetSceneSlot(_contextFunctionButton) is { } target)
+            if (GetSceneSlot(_contextFunctionButton) is not { } target) return;
+            StoreSlotData(target.Slot, d =>
             {
-                StoreSlotData(target.Slot, d =>
-                {
-                    d.HotkeyName = null;
-                    if (string.IsNullOrEmpty(d.SceneName)) d.HotkeyOnlyDisplayName = null;
-                });
-                SaveActiveProfile();
-                RefreshSceneButtons();
-                return;
-                }
-                _activeProfile.ReplayHotkeyName = null;
-                SaveActiveProfile();
-            }
+                d.HotkeyName = null;
+                if (string.IsNullOrEmpty(d.SceneName)) d.HotkeyOnlyDisplayName = null;
+            });
+            SaveActiveProfile();
+            RefreshSceneButtons();
+        }
 
             private void MnuFontIncrease_Click(object? sender, EventArgs e)
             {
@@ -2757,16 +2618,6 @@ namespace OBSControlDeck
                     return;
                 }
 
-                if (_contextFunctionButton == btnSaveReplay)
-                {
-                    var current = _activeProfile.ReplayButtonFontSize ?? (int)_contextFunctionButton.Font.Size;
-                    var newSize = Math.Clamp(current + delta, MinCustomFontSize, MaxCustomFontSize);
-                    _activeProfile.ReplayButtonFontSize = newSize;
-                    SaveActiveProfile();
-                    ApplyAdaptiveButtonText(_contextFunctionButton, _buttonOriginalText.TryGetValue(_contextFunctionButton, out var text) ? text : _contextFunctionButton.Text);
-                    return;
-                }
-
                 if (_contextFunctionButton.Tag is FunctionSlot fs)
                 {
                     var key = $"{fs.SceneName}|{fs.SourceName}";
@@ -2784,6 +2635,7 @@ namespace OBSControlDeck
             {
                 if (b == button) return (slot, b);
             }
+            if (button == btnSaveReplay) return (ReplayHotkeySlot, btnSaveReplay);
             return null;
         }
 

@@ -60,18 +60,12 @@ For security, always download Pokoto OBS Control Deck from the official GitHub R
 
 Every OBS scene can therefore have its own dedicated source-control layout.
 
-### Replay Buffer / Instant Replay
+### Replay / Hotkey Slot
 
-- Reads the real OBS Replay Buffer status
-- SAVE REPLAY is available only while Replay Buffer is active
-- Orange = ready
-- SAVING... = replay saving
-- Green SAVED = replay successfully saved
-- HOTKEY ERROR = configured replay hotkey failed
-- Optional OBS hotkey integration after replay saving
-- Compatible with Instant Replay workflows based on OBS hotkeys
-
-The specific behaviour of third-party OBS scripts depends on their own configuration.
+- The top Replay button is an orange configurable slot
+- You can assign/remove an OBS hotkey with the standard button menu
+- If no hotkey is assigned, the button stays empty and does nothing
+- The button keeps its orange visual style
 
 ### Audio
 
@@ -92,7 +86,7 @@ Multiple profiles can be created. Each profile can store:
 - Source layout
 - Custom button names
 - Scene hotkeys
-- Replay hotkey
+- Replay hotkey slot configuration
 - Audio mappings
 - OBS connection settings
 - Auto Connect
@@ -168,16 +162,9 @@ The hotkey list is read from OBS.
 
 Pokoto OBS Control Deck uses OBS WebSocket hotkey names and does **not** simulate physical keyboard presses.
 
-## Replay / Instant Replay
+## Replay / Hotkey Slot
 
-SAVE REPLAY monitors the Replay Buffer status:
-
-- If Replay Buffer is stopped, SAVE REPLAY is disabled.
-- If Replay Buffer is active, SAVE REPLAY is enabled.
-
-An optional OBS hotkey can be integrated into the replay workflow.
-
-Replay and Instant Replay behaviour depends on your OBS configuration and scripts.
+The top Replay button behaves like the other configurable buttons and can trigger any assigned OBS hotkey.
 
 ## Auto Connect
 

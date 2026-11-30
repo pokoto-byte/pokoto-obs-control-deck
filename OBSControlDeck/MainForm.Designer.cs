@@ -474,7 +474,7 @@
             btnSaveReplay.Name = "btnSaveReplay";
             btnSaveReplay.Size = new Size(234, 48);
             btnSaveReplay.TabIndex = 0;
-            btnSaveReplay.Text = "SAVE REPLAY";
+            btnSaveReplay.Text = "";
             btnSaveReplay.UseVisualStyleBackColor = true;
             // 
             // btnReplayMain
